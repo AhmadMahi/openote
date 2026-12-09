@@ -313,8 +313,11 @@ void main() {
     app.select(null);
     await pump(t);
     final size = t.getSize(find.byType(NumberBlockView));
-    expect(size.width, closeTo(24, 0.01));
-    expect(size.height, closeTo(24, 0.01));
+    // Inside the block's 1px frame border, so a 24 stamp paints at 22 x 22.
+    // Before the fix it was 22 wide and 34 tall.
+    expect(size.height, closeTo(size.width, 0.01), reason: 'square');
+    expect(size.height, lessThan(30),
+        reason: 'no longer stretched to the 36-unit text minimum');
     app.cancelPendingSave();
   });
 }

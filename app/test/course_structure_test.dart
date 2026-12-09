@@ -46,9 +46,7 @@ Module 2:
     });
 
     test('an explicit heading with no pages is kept, to fill later', () {
-      final o = parseCourseStructure('# Week 1
-- Day 1
-# Week 2');
+      final o = parseCourseStructure('# Week 1\n- Day 1\n# Week 2');
       expect([for (final n in o) n.title], ['Week 1', 'Week 2']);
       expect(o[1].pages, isEmpty);
     });
