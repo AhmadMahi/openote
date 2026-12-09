@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:perfect_freehand/perfect_freehand.dart';
 
+import '../ink/dash.dart';
 import '../model/models.dart';
 import '../theme/onote_theme.dart';
 
@@ -66,6 +67,9 @@ class InkPainter extends CustomPainter {
   /// [Expando] also holds its keys weakly, so nothing needs evicting.
   static final Expando<Path> _outlines = Expando<Path>('inkOutline');
 
+  /// The dashes or dots of a dashed/dotted shape, cached the same way.
+  static final Expando<Path> _dashed = Expando<Path>('inkDashed');
+
   @override
   void paint(Canvas canvas, Size size) {
     for (final s in strokes) {
@@ -77,6 +81,7 @@ class InkPainter extends CustomPainter {
 
   void _paintStroke(Canvas canvas, Stroke s, {required bool cache}) {
     if (s.x.isEmpty) return;
+    if (s.dash != 'solid') return _paintDashed(canvas, s, cache: cache);
     Path? path = cache ? _outlines[s] : null;
     if (path == null) {
       path = _outlinePath(s);
@@ -95,6 +100,35 @@ class InkPainter extends CustomPainter {
     if (s.tool == 'highlighter') {
       paint.blendMode = BlendMode.multiply;
     }
+    canvas.drawPath(path, paint);
+  }
+
+  /// A dashed or dotted shape: an even line cut into dashes, or a row of dots.
+  /// Shapes have no pressure to express, so they skip the freehand outline.
+  void _paintDashed(Canvas canvas, Stroke s, {required bool cache}) {
+    final width = s.size * (s.tool == 'highlighter' ? 3 : 1);
+    var path = cache ? _dashed[s] : null;
+    if (path == null) {
+      path = dashedInkPath(s.x, s.y, s.dash, width);
+      if (cache) _dashed[s] = path;
+    }
+    var base = s.colorHex == 'auto' ? autoColor : colorFromHex(s.colorHex);
+    if (themeDark != null && s.tool != 'highlighter') {
+      base = themedInk(base, dark: themeDark!);
+    }
+    final paint = Paint()
+      ..color = base.withValues(alpha: s.opacity)
+      ..isAntiAlias = true;
+    if (s.dash == 'dotted') {
+      paint.style = PaintingStyle.fill;
+    } else {
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+    }
+    if (s.tool == 'highlighter') paint.blendMode = BlendMode.multiply;
     canvas.drawPath(path, paint);
   }
 
@@ -151,4 +185,34 @@ class InkPainter extends CustomPainter {
     }
     return true;
   }
+}
+
+/// The visible pieces of a dashed or dotted line, [width] wide, as one path:
+/// open polylines to stroke for 'dashed', round dots to fill for 'dotted'.
+///
+/// [toScreen] maps page points for a painter that draws in screen space (the
+/// drag preview); the dashes are still measured in page units, so the preview
+/// shows exactly the dashes that will be committed. [scale] sizes the dots to
+/// match.
+Path dashedInkPath(List<double> xs, List<double> ys, String style, double width,
+    {Offset Function(double x, double y)? toScreen, double scale = 1}) {
+  final pattern = dashPattern(style, width);
+  Offset at((double, double) p) =>
+      toScreen == null ? Offset(p.$1, p.$2) : toScreen(p.$1, p.$2);
+  final path = Path();
+  final dotted = style == 'dotted';
+  for (final run in dashRuns(xs, ys, pattern.on, pattern.off)) {
+    if (dotted) {
+      path.addOval(
+          Rect.fromCircle(center: at(run.first), radius: width * scale / 2));
+    } else if (run.length >= 2) {
+      final a = at(run.first);
+      path.moveTo(a.dx, a.dy);
+      for (final p in run.skip(1)) {
+        final o = at(p);
+        path.lineTo(o.dx, o.dy);
+      }
+    }
+  }
+  return path;
 }

@@ -517,6 +517,7 @@ class Stroke {
     List<int>? t,
     int? strokeStart,
     this.sharp = false,
+    this.dash = 'solid',
   })  : id = id ?? newId(),
         x = x ?? [],
         y = y ?? [],
@@ -538,6 +539,13 @@ class Stroke {
   /// the four corners stay square. Written only when true, so ordinary
   /// handwriting is byte-for-byte unchanged.
   final bool sharp;
+
+  /// The line style of a drawn shape: 'solid', 'dashed' or 'dotted' (the
+  /// Arrow and Rectangle tools' style picker). Stored on the stroke, so a
+  /// dashed rectangle stays one stroke the eraser and lasso treat whole; the
+  /// renderers cut it into dashes (see `ink/dash.dart`). Written only when not
+  /// solid, so handwriting is byte-for-byte unchanged.
+  final String dash;
 
   /// Pen tilt (Ink Data Spec §2). Empty when the device didn't report it — which
   /// is every device Flutter currently exposes tilt-free, so we don't *capture*
@@ -578,6 +586,7 @@ class Stroke {
         't': t,
         'strokeStart': strokeStart,
         if (sharp) 'sharp': true,
+        if (dash != 'solid') 'dash': dash,
       };
 
   factory Stroke.fromJson(Map<String, dynamic> j) {
@@ -604,6 +613,9 @@ class Stroke {
           .toList(),
       strokeStart: (j['strokeStart'] as num?)?.toInt(),
       sharp: j['sharp'] == true,
+      dash: (j['dash'] == 'dashed' || j['dash'] == 'dotted')
+          ? j['dash'] as String
+          : 'solid',
     );
   }
 

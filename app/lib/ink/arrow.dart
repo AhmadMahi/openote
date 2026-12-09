@@ -13,51 +13,67 @@ import '../model/models.dart';
 ///
 /// The head is on the end you FINISH at, which is the end your hand is at
 /// when you let go: an arrow points where you were going.
+///
+/// **Drawn as an object, not as handwriting.** All three strokes are `sharp`:
+/// an even width with no freehand taper, smoothing or streamline. The old
+/// arrow went through the pen's freehand model, which tapered each piece and
+/// pulled the two short barbs back from their end — so the head never quite
+/// reached its own tip and the whole thing looked hand-drawn and lopsided.
+/// Now the barbs land exactly on the tip and the head is an even, open
+/// chevron in the shaft's weight.
+///
+/// [dash] styles the SHAFT ('solid', 'dashed', 'dotted'); the head is always
+/// solid, so a dashed arrow still points clearly.
 List<Stroke> arrowStrokes({
   required Offset2 from,
   required Offset2 to,
   required String colorHex,
   required double size,
+  String dash = 'solid',
 }) {
   final dx = to.x - from.x, dy = to.y - from.y;
   final len = math.sqrt(dx * dx + dy * dy);
   if (len < 1) return const [];
 
-  // The head scales with BOTH the line's weight and its length, and is capped
-  // by the length: a 2px arrow needs a small head, and a long one drawn with
-  // a fine pen still needs a head you can see. Without the cap, a short drag
-  // produces a head longer than the shaft — an arrowhead with no arrow.
-  final head = math.min(len * 0.32, 9 + size * 3.2);
-  const spread = 0.42; // ~24° each side of the shaft
-
+  // The head grows with the line's weight, so a bold arrow gets a bold head
+  // and a long one is not handed a giant head; it never takes more than a
+  // third of a short arrow, or the head would outgrow its shaft.
+  final head = math.min(len / 3, 10 + size * 3.2);
+  const spread = 0.48; // ~27.5° each side: a clear, open head
   final angle = math.atan2(dy, dx);
   Offset2 barb(double a) => Offset2(
         to.x - head * math.cos(angle + a),
         to.y - head * math.sin(angle + a),
       );
 
-  Stroke line(List<Offset2> pts) => Stroke(
+  // Points every few units along each piece: the eraser and lasso look at
+  // points, so a piece with only its two ends could not be touched in the
+  // middle.
+  List<Offset2> along(Offset2 a, Offset2 b) {
+    final l = math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+    final n = math.max(2, (l / 6).ceil());
+    return [
+      for (var i = 0; i <= n; i++)
+        Offset2(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)
+    ];
+  }
+
+  Stroke line(List<Offset2> pts, {String style = 'solid'}) => Stroke(
         tool: 'pen',
         colorHex: colorHex,
         size: size,
+        sharp: true,
+        dash: style,
         x: [for (final p in pts) p.x],
         y: [for (final p in pts) p.y],
-        // Flat pressure: an arrow is a drawn object, not a gesture, and
-        // carrying the speed wobble of the hand into it looks like a mistake.
+        // Flat pressure: an arrow is a drawn object, not a gesture.
         p: List<double>.filled(pts.length, 0.6),
         t: [for (var i = 0; i < pts.length; i++) i * 4],
       );
 
-  // The shaft is subdivided so the renderer's smoothing has points to work
-  // with; two points would be smoothed into two points.
-  final shaft = [
-    for (var i = 0; i <= 12; i++)
-      Offset2(from.x + dx * i / 12, from.y + dy * i / 12)
-  ];
-
   return [
-    line(shaft),
-    line([barb(spread), to]),
-    line([barb(-spread), to]),
+    line(along(from, to), style: dash),
+    line(along(barb(spread), to)),
+    line(along(barb(-spread), to)),
   ];
 }

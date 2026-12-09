@@ -291,7 +291,12 @@ abstract final class InkCodec {
         ..u8((hasP ? 1 : 0) |
             (hasT ? 2 : 0) |
             (hasTilt ? 4 : 0) |
-            (s.sharp ? 8 : 0))
+            (s.sharp ? 8 : 0) |
+            // Bits 16/32 carry a drawn shape's line style, for the same reason
+            // bit 8 carries `sharp`: without them a dashed rectangle would come
+            // back solid once its page was saved. Clear for solid strokes.
+            (s.dash == 'dashed' ? 16 : 0) |
+            (s.dash == 'dotted' ? 32 : 0))
         ..uvar(brushIx['${s.tool}|${s.colorHex}|${s.size}|${s.opacity}']!)
         ..uvar(math.max(0, s.strokeStart - baseTime))
         ..uvar(s.x.length);
@@ -566,6 +571,11 @@ abstract final class InkCodec {
           // Bit 8 of the per-stroke flags: a sharp shape keeps its square
           // corners on reopen (older blobs have the bit clear → false).
           sharp: sflags[i] & 8 != 0,
+          dash: sflags[i] & 32 != 0
+              ? 'dotted'
+              : sflags[i] & 16 != 0
+                  ? 'dashed'
+                  : 'solid',
         )
     ];
   }

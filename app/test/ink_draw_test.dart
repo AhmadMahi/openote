@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openote/canvas/block_view.dart';
 import 'package:openote/canvas/ink_painter.dart';
 import 'package:openote/canvas/page_canvas.dart';
+import 'package:openote/editor/number_block_view.dart';
 import 'package:openote/model/models.dart';
 import 'package:openote/state/app_state.dart';
 import 'package:openote/store/repository.dart';
@@ -302,5 +303,18 @@ void main() {
         reason: 'handles and hairlines are sized from the zoom');
     app.cancelPendingSave();
     await t.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a small number stays a square, never a tall oval', (t) async {
+    // Every block frame had a 36-unit minimum height, so a number dragged
+    // smaller than that was squeezed into a tall frame and drawn as an oval.
+    if (!haveSqlite) return markTestSkipped('sqlite unavailable');
+    app.addNumberAt(200, 200, size: 24);
+    app.select(null);
+    await pump(t);
+    final size = t.getSize(find.byType(NumberBlockView));
+    expect(size.width, closeTo(24, 0.01));
+    expect(size.height, closeTo(24, 0.01));
+    app.cancelPendingSave();
   });
 }

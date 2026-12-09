@@ -729,7 +729,12 @@ class _BlockViewState extends State<BlockView> {
         child: Container(
           width: displayW,
           height: b.h,
-          constraints: const BoxConstraints(minHeight: 36),
+          // Room for a line of text — but never for a number stamp. A number
+          // smaller than this was squeezed into a frame taller than it was
+          // wide, and its circle was drawn as an oval to fill it.
+          constraints: b.type == BlockType.number
+              ? null
+              : const BoxConstraints(minHeight: 36),
           decoration: !_pendingEmpty
               ? BoxDecoration(
                   // A chosen fill beats the hover/selection surface: the border

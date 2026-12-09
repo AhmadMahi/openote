@@ -38,8 +38,11 @@ class _NumberPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
+    // Always a square, centred: a stamp is a circle or a box, never an oval
+    // or an oblong, whatever shape of frame it is given.
     final short = size.shortestSide;
+    final rect = Rect.fromCenter(
+        center: size.center(Offset.zero), width: short, height: short);
     final strokeW = (short * 0.08).clamp(2.0, 6.0);
     final outline = Paint()
       ..color = color
@@ -69,7 +72,7 @@ class _NumberPainter extends CustomPainter {
     )..layout();
     tp.paint(
       canvas,
-      Offset((size.width - tp.width) / 2, (size.height - tp.height) / 2),
+      Offset(rect.center.dx - tp.width / 2, rect.center.dy - tp.height / 2),
     );
   }
 

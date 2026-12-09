@@ -16,6 +16,7 @@ import 'settings_dialog.dart';
 import 'sync_dot.dart';
 import '../theme/tokens.dart';
 import 'onote_dialog.dart';
+import 'import_structure_dialog.dart';
 
 /// A section's colour token resolved — shared with the notebook overview, so
 /// a section is the same colour wherever it is named.
@@ -531,6 +532,13 @@ class _SidebarState extends State<Sidebar> {
             icon: const Icon(Icons.topic_outlined, size: 16),
             tooltip: 'New group',
             onPressed: app.addSectionGroup,
+          ),
+          // Build a whole course's notebooks and pages from an outline.
+          IconButton(
+            icon: const Icon(Icons.account_tree_outlined, size: 16),
+            tooltip: 'Import structure: make notebooks and pages from an '
+                'outline',
+            onPressed: () => showImportStructureDialog(context, app),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline, size: 16),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../canvas/paper.dart';
 import '../core/platform_open.dart';
+import '../ink/dash.dart';
 import '../model/models.dart';
 import '../state/app_state.dart';
 import '../theme/onote_theme.dart';
@@ -499,6 +500,13 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             _toggle(app.calloutBubbles, app.setCalloutBubbles)),
         _row('Label shapes as you draw them',
             _toggle(app.shapeAutoLabel, app.setShapeAutoLabel)),
+        // The style each launch starts with; the picker beside the Rectangle
+        // button changes it only until Slate closes.
+        _row(
+            'Arrow and rectangle lines',
+            _pick(app.defaultLineStyle, {
+              for (final s in lineStyles) s: lineStyleLabel(s),
+            }, app.setDefaultLineStyle)),
         _rowStacked(
           'Sticky note agenda',
           SegmentedButton<bool>(

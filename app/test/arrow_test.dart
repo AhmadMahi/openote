@@ -83,4 +83,43 @@ void main() {
       expect(a.first.y.last, closeTo(to.y, 0.01));
     }
   });
+
+  test('it is drawn as an object: even width, no freehand smoothing', () {
+    // The old arrow went through the pen's freehand model, which tapered each
+    // piece and pulled the short barbs back from the tip.
+    final a = arrowStrokes(
+        from: const Offset2(0, 0),
+        to: const Offset2(200, 0),
+        colorHex: '#000000',
+        size: 3);
+    expect(a.every((s) => s.sharp), isTrue);
+    // The barbs meet exactly at the tip, from both sides of the shaft.
+    final ys = [a[1].y.first, a[2].y.first];
+    expect(ys.reduce(math.min), lessThan(0));
+    expect(ys.reduce(math.max), greaterThan(0));
+  });
+
+  test('a line style dashes the shaft and leaves the head solid', () {
+    final a = arrowStrokes(
+        from: const Offset2(0, 0),
+        to: const Offset2(200, 0),
+        colorHex: '#000000',
+        size: 3,
+        dash: 'dashed');
+    expect(a.first.dash, 'dashed');
+    expect(a.skip(1).every((s) => s.dash == 'solid'), isTrue,
+        reason: 'a dashed head would not point clearly');
+  });
+
+  test('every piece has points along it, so the eraser can reach the middle',
+      () {
+    final a = arrowStrokes(
+        from: const Offset2(0, 0),
+        to: const Offset2(300, 0),
+        colorHex: '#000000',
+        size: 2);
+    for (var i = 1; i < a.first.x.length; i++) {
+      expect(a.first.x[i] - a.first.x[i - 1], lessThanOrEqualTo(6.01));
+    }
+  });
 }

@@ -2352,61 +2352,128 @@ class _EmptyState extends StatelessWidget {
 /// so a notebook correctly placed in Google Drive still read "Not synced yet"
 /// until a second machine appeared: the app disagreeing with what the user had
 /// just successfully done.
-class _SyncChip extends StatelessWidget {
+class _SyncChip extends StatefulWidget {
   const _SyncChip({required this.app});
   final AppState app;
 
   @override
+  State<_SyncChip> createState() => _SyncChipState();
+}
+
+/// Two targets, side by side. The label opens the sync panel; the circular
+/// button syncs right away — one click, no dialog — with a spinner while it
+/// runs and a line saying what happened. It syncs everything this notebook is
+/// set up for: its git remote or shared folder, and the GitHub backup of all
+/// notebooks when that is on.
+class _SyncChipState extends State<_SyncChip> {
+  bool _syncing = false;
+
+  Future<void> _syncNow(SyncStatus s) async {
+    final app = widget.app;
+    final nb = app.notebookId;
+    if (nb == null || _syncing) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _syncing = true);
+    final said = <String>[];
+    try {
+      if (s.isSynced) {
+        // Through git when git is what syncs this notebook: `syncPull` only
+        // reads what is already on disk, so on its own it would report
+        // "already up to date" without ever having asked the remote.
+        final n = s.gitRemote != null
+            ? await app.syncGitNow()
+            : await app.syncPull(nb);
+        said.add(n == 0
+            ? 'Already up to date'
+            : 'Pulled $n change${n == 1 ? '' : 's'}');
+      }
+      if (app.central.enabled) {
+        final problem = await app.central.syncAll();
+        said.add(problem ?? 'Backed up to GitHub');
+      }
+    } catch (e) {
+      said.add('Sync failed: $e');
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+    if (said.isNotEmpty) {
+      messenger.showSnackBar(SnackBar(content: Text('${said.join('. ')}.')));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final app = widget.app;
     final nb = app.notebookId!;
     final s = app.syncStatus(nb);
     final scheme = Theme.of(context).colorScheme;
+    final central = app.central;
+    // The GitHub backup of all notebooks protects this one too, even when the
+    // notebook itself syncs nowhere — say so instead of "Sync…".
+    final backupOnly = !s.isSynced && central.enabled;
+    final backupFailed =
+        backupOnly && (central.status?.startsWith('Backup failed') ?? false);
     // Green once it is actually somewhere that syncs; grey when it is only on
     // this machine. The colour is the whole at-a-glance answer.
-    final color =
-        s.isSynced ? OnoteColors.success : context.surfaces.textSecondary;
+    final color = backupFailed
+        ? OnoteColors.danger
+        : (s.isSynced || backupOnly)
+            ? OnoteColors.success
+            : context.surfaces.textSecondary;
+    final canSync = s.isSynced || central.enabled;
 
-    return Tooltip(
-      message: syncChipTooltip(s),
-      child: InkWell(
-        onTap: () => showSyncDialog(context, app),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(s.icon, size: 16, color: color),
-            const SizedBox(width: 5),
-            Text(s.label, style: TextStyle(fontSize: 11, color: color)),
-            // "Check now". Offered whenever this notebook is synced at all,
-            // not only once a second device has appeared: a git-synced
-            // notebook had no manual pull anywhere in the app, and the moment
-            // someone most wants one is right after setting a second machine
-            // up — which is precisely when the device count is still 1.
-            if (s.isSynced) ...[
-              const SizedBox(width: 6),
-              InkWell(
-                onTap: app.gitBusy
-                    ? null
-                    : () async {
-                        final messenger = ScaffoldMessenger.of(context);
-                        // Through git when git is what syncs this notebook:
-                        // `syncPull` only reads what is already on disk, so on
-                        // its own it would report "already up to date" without
-                        // ever having asked the remote.
-                        final n = s.gitRemote != null
-                            ? await app.syncGitNow()
-                            : await app.syncPull(nb);
-                        messenger.showSnackBar(SnackBar(
-                            content: Text(n == 0
-                                ? 'Already up to date.'
-                                : 'Pulled $n change${n == 1 ? '' : 's'}.')));
-                      },
-                child: Icon(Icons.refresh, size: 16, color: scheme.primary),
-              ),
-            ],
-          ]),
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Tooltip(
+        message: central.enabled
+            ? '${syncChipTooltip(s)}\nGitHub backup: '
+                '${central.status ?? 'on'}\n\nClick to open sync settings.'
+            : syncChipTooltip(s),
+        child: InkWell(
+          onTap: () => showSyncDialog(context, app),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(
+                  backupFailed
+                      ? Icons.error_outline
+                      : backupOnly
+                          ? Icons.cloud_done_outlined
+                          : s.icon,
+                  size: 16,
+                  color: color),
+              const SizedBox(width: 5),
+              Text(
+                  backupFailed
+                      ? 'Backup failed'
+                      : backupOnly
+                          ? 'GitHub backup'
+                          : s.label,
+                  style: TextStyle(fontSize: 11, color: color)),
+            ]),
+          ),
         ),
       ),
-    );
+      if (canSync) ...[
+        const SizedBox(width: 6),
+        Tooltip(
+          message: 'Sync now',
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: (_syncing || app.gitBusy) ? null : () => _syncNow(s),
+            child: Padding(
+              padding: const EdgeInsets.all(2),
+              child: _syncing
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: scheme.primary))
+                  : Icon(Icons.sync, size: 16, color: scheme.primary),
+            ),
+          ),
+        ),
+      ],
+    ]);
   }
 
 // The chip's tooltip lives in `sync_dot.dart` as `syncChipTooltip`. It was a

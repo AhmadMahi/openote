@@ -31,6 +31,36 @@ const shapeKinds = <String>[
   'cloud',
 ];
 
+/// The shapes that are SYMBOLS — a tick, a cross, a star. They only read as
+/// themselves at their own proportions, so a drag sizes them but never
+/// stretches them: a tick dragged long and flat used to become a near-straight
+/// line, and dragged tall, a deep V. Lines, arrows, boxes, rings and clouds
+/// still stretch to whatever they are drawn around.
+const _keepProportions = {
+  'check',
+  'cross',
+  'triangle',
+  'diamond',
+  'pentagon',
+  'hexagon',
+  'star',
+  'plus',
+};
+
+bool shapeKeepsProportions(String kind) => _keepProportions.contains(kind);
+
+/// The square a symbol shape fills for a drag from [from] to [to]: as wide as
+/// the drag's longer side, centred on the drag — the same rule the numbering
+/// tool uses, so dragging out a tick and a number feel the same.
+({Offset2 from, Offset2 to}) proportionalBox(Offset2 from, Offset2 to) {
+  final side = math.max((to.x - from.x).abs(), (to.y - from.y).abs());
+  final cx = (from.x + to.x) / 2, cy = (from.y + to.y) / 2;
+  return (
+    from: Offset2(cx - side / 2, cy - side / 2),
+    to: Offset2(cx + side / 2, cy + side / 2),
+  );
+}
+
 List<Stroke> shapeStrokes(
   String kind, {
   required Offset2 from,
@@ -38,6 +68,11 @@ List<Stroke> shapeStrokes(
   required String colorHex,
   required double size,
 }) {
+  if (shapeKeepsProportions(kind)) {
+    final box = proportionalBox(from, to);
+    from = box.from;
+    to = box.to;
+  }
   switch (kind) {
     case 'rectangle':
       return rectangleStrokes(

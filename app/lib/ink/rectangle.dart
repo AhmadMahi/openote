@@ -15,6 +15,7 @@ List<Stroke> rectangleStrokes({
   required Offset2 to,
   required String colorHex,
   required double size,
+  String dash = 'solid',
 }) {
   final left = math.min(from.x, to.x);
   final right = math.max(from.x, to.x);
@@ -54,6 +55,8 @@ List<Stroke> rectangleStrokes({
       // A rectangle keeps square corners: the renderer skips the freehand
       // streamline/smoothing that would otherwise round them off.
       sharp: true,
+      // Solid, dashed or dotted — the style picked beside the tool.
+      dash: dash,
       x: [for (final p in pts) p.x],
       y: [for (final p in pts) p.y],
       // Flat pressure: a rectangle is a drawn object, not a gesture, and

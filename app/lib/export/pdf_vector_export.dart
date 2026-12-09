@@ -33,6 +33,7 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../canvas/ink_painter.dart' show colorFromHex;
+import '../ink/dash.dart';
 import '../math/latex_compat.dart';
 import '../media/pdf_pages.dart';
 import '../math/graph_plot.dart';
@@ -1184,6 +1185,28 @@ pw.Widget? _inkWidget(Block b, double h) {
           // PDF's y axis points UP from the bottom-left; the canvas's points
           // down from the top-left. Flip inside the block's own box.
           double fy(double v) => size.y - (v - oy) / _pxPerPoint;
+          double fx(double v) => (v - ox) / _pxPerPoint;
+          // A dashed or dotted shape: the same pieces the canvas draws (see
+          // `ink/dash.dart`), each its own subpath. A dot is a zero-length
+          // line, which a round cap draws as a dot.
+          if (s.dash != 'solid') {
+            final pattern =
+                dashPattern(s.dash, s.size * (s.tool == 'highlighter' ? 3 : 1));
+            for (final run in dashRuns(s.x, s.y, pattern.on, pattern.off)) {
+              if (s.dash == 'dotted') {
+                canvas
+                  ..moveTo(fx(run.first.$1), fy(run.first.$2))
+                  ..lineTo(fx(run.first.$1) + 0.01, fy(run.first.$2));
+              } else if (run.length >= 2) {
+                canvas.moveTo(fx(run.first.$1), fy(run.first.$2));
+                for (final p in run.skip(1)) {
+                  canvas.lineTo(fx(p.$1), fy(p.$2));
+                }
+              }
+            }
+            canvas.strokePath();
+            continue;
+          }
           canvas.moveTo((s.x.first - ox) / _pxPerPoint, fy(s.y.first));
           for (var i = 1; i < s.x.length && i < s.y.length; i++) {
             canvas.lineTo((s.x[i] - ox) / _pxPerPoint, fy(s.y[i]));

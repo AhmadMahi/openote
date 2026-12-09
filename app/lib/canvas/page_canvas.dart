@@ -616,6 +616,7 @@ class _PageCanvasState extends State<PageCanvas>
         ty: List<double>.of(s.ty),
         t: List<int>.of(s.t),
         sharp: s.sharp,
+        dash: s.dash,
       );
 
   Stroke _scaleStroke(Stroke s, Offset c, double factor) => _mapStroke(
@@ -779,11 +780,21 @@ class _PageCanvasState extends State<PageCanvas>
       return shapeStrokes(app.shapeKind,
           from: from, to: to, colorHex: colorHex, size: w);
     }
+    // The line style picked beside the Rectangle button (solid, dashed,
+    // dotted) applies to both two-corner tools.
     return _rectTool
         ? rectangleStrokes(
-            from: from, to: to, colorHex: colorHex, size: app.penSize)
+            from: from,
+            to: to,
+            colorHex: colorHex,
+            size: app.penSize,
+            dash: app.lineStyle)
         : arrowStrokes(
-            from: from, to: to, colorHex: colorHex, size: app.penSize);
+            from: from,
+            to: to,
+            colorHex: colorHex,
+            size: app.penSize,
+            dash: app.lineStyle);
   }
 
   /// Put a two-corner shape (arrow or rectangle) on the page, in the pen's
@@ -792,7 +803,9 @@ class _PageCanvasState extends State<PageCanvas>
   /// Lines and double-arrows lie flat; a single arrow points up-right; every
   /// other shape sits in a square box so it keeps its proper proportions.
   void _stampShapeAt(double cx, double cy) {
-    final h = app.shapeSize / 2;
+    // The size of the last shape you dragged out, until you change tool;
+    // otherwise the universal default.
+    final h = (app.shapeTapSize ?? app.shapeSize) / 2;
     final Offset2 from, to;
     switch (app.shapeKind) {
       case 'line':
@@ -950,6 +963,7 @@ class _PageCanvasState extends State<PageCanvas>
               t: s.t.sublist(i, j),
               strokeStart: s.strokeStart,
               sharp: s.sharp,
+              dash: s.dash,
             );
             out.add(run.toJson());
             outDecoded.add(run);
@@ -1801,6 +1815,7 @@ class _PageCanvasState extends State<PageCanvas>
                                 ? Color(app.shapeColorHex)
                                 : _penCursorColor(dark),
                             size: app.penSize,
+                            dash: app.lineStyle,
                           ),
                         ),
                       ),
@@ -1817,7 +1832,8 @@ class _PageCanvasState extends State<PageCanvas>
                             to: _numberTo!,
                             n: app.numberNext,
                             style: app.numberStyle,
-                            defaultSize: app.numberSize,
+                            defaultSize:
+                                app.numberTapSize ?? app.numberSize,
                             color: Color(app.numberColorHex),
                           ),
                         ),
@@ -1919,6 +1935,11 @@ class _PageCanvasState extends State<PageCanvas>
             return;
           }
           _commitShape(from, to);
+          // The size just dragged is what a click stamps next.
+          if (_shapeTool) {
+            app.noteShapeDragSize(
+                math.max((to.x - from.x).abs(), (to.y - from.y).abs()));
+          }
         },
         onPointerCancel: (_) => setState(() {
           _arrowFrom = null;
@@ -3186,6 +3207,7 @@ class _ShapePreviewPainter extends CustomPainter {
     required this.to,
     required this.color,
     required this.size,
+    this.dash = 'solid',
   });
 
   final CanvasController controller;
@@ -3196,6 +3218,10 @@ class _ShapePreviewPainter extends CustomPainter {
   final Color color;
   final double size;
 
+  /// The Arrow/Rectangle line style, so the preview shows the dashes that will
+  /// be committed.
+  final String dash;
+
   @override
   void paint(Canvas canvas, Size _) {
     final strokes = tool == Tool.shape
@@ -3203,8 +3229,9 @@ class _ShapePreviewPainter extends CustomPainter {
             from: from, to: to, colorHex: '#000000', size: size)
         : tool == Tool.rectangle
             ? rectangleStrokes(
-                from: from, to: to, colorHex: '#000000', size: size)
-            : arrowStrokes(from: from, to: to, colorHex: '#000000', size: size);
+                from: from, to: to, colorHex: '#000000', size: size, dash: dash)
+            : arrowStrokes(
+                from: from, to: to, colorHex: '#000000', size: size, dash: dash);
     if (strokes.isEmpty) return;
     // A rectangle previews with square corners (miter, closed loop) so it
     // matches the sharp stroke it commits to; the arrow keeps round joins.
@@ -3220,6 +3247,24 @@ class _ShapePreviewPainter extends CustomPainter {
       ..strokeCap = rect ? StrokeCap.square : StrokeCap.round
       ..strokeJoin = rect ? StrokeJoin.miter : StrokeJoin.round;
     for (final st in strokes) {
+      if (st.dash != 'solid') {
+        // Measured in page units and mapped, exactly as it will be drawn.
+        final dashed = dashedInkPath(st.x, st.y, st.dash, size,
+            toScreen: (x, y) => controller.pageToScreen(Offset(x, y)),
+            scale: controller.scale);
+        canvas.drawPath(
+            dashed,
+            st.dash == 'dotted'
+                ? (Paint()
+                  ..color = color
+                  ..style = PaintingStyle.fill)
+                : (Paint()
+                  ..color = color
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = (size * controller.scale).clamp(1.0, 40.0)
+                  ..strokeCap = StrokeCap.round));
+        continue;
+      }
       final path = Path();
       for (var i = 0; i < st.x.length; i++) {
         final p = controller.pageToScreen(Offset(st.x[i], st.y[i]));
@@ -3237,6 +3282,7 @@ class _ShapePreviewPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ShapePreviewPainter old) =>
       old.tool != tool ||
+      old.dash != dash ||
       old.shapeKind != shapeKind ||
       old.from.x != from.x ||
       old.from.y != from.y ||

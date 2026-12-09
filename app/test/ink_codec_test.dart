@@ -159,6 +159,36 @@ void main() {
       expect(InkCodec.encode(strokes, originX: 0, originY: 0), equals(bytes));
     });
 
+    test('a dashed or dotted shape keeps its line style across a reopen', () {
+      // Same failure mode as `sharp`: a style the blob did not carry would
+      // come back solid the first time the page was saved and reopened.
+      Stroke shape(String dash) => Stroke(
+          tool: 'pen',
+          colorHex: '#000000',
+          size: 2,
+          sharp: true,
+          dash: dash,
+          x: [0, 60, 60, 0, 0],
+          y: [0, 0, 40, 40, 0],
+          p: List<double>.filled(5, 0.6));
+      final strokes = [shape('dashed'), shape('dotted'), shape('solid')];
+      final back = InkCodec.decode(
+          InkCodec.encode(strokes, originX: 0, originY: 0),
+          originX: 0,
+          originY: 0);
+      expect([for (final s in back) s.dash], ['dashed', 'dotted', 'solid']);
+      expect(back.every((s) => s.sharp), isTrue,
+          reason: 'the style bits do not disturb the sharp bit');
+
+      // And through the JSON the editor and exports use.
+      for (final s in strokes) {
+        expect(Stroke.fromJson(s.toJson()).dash, s.dash);
+      }
+      expect(strokes.last.toJson().containsKey('dash'), isFalse,
+          reason: 'a solid stroke writes nothing new, so handwriting JSON is '
+              'unchanged');
+    });
+
     test('a block with some pressure-less strokes keeps the distinction', () {
       final withP = sample(count: 4, seed: 1);
       final without = sample(count: 4, seed: 2, pressure: false);

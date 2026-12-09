@@ -35,6 +35,7 @@ import '../sync/device_label.dart';
 import '../store/media_gc.dart';
 import '../store/media_store.dart';
 import '../ink/ink_codec.dart';
+import '../ink/dash.dart' show lineStyleOf;
 import '../ink/ink_storage.dart';
 import '../sync/materializer.dart';
 import '../sync/git_sync.dart';
@@ -51,6 +52,8 @@ import '../theme/ink_palettes.dart';
 import '../theme/onote_theme.dart';
 import '../theme/tokens.dart';
 import 'page_protection.dart';
+import '../model/course_structure.dart';
+import '../model/page_titles.dart';
 import '../model/tags.dart';
 import '../spell/spell_checker.dart';
 import '../study/flashcards.dart';
@@ -4462,7 +4465,47 @@ class AppState extends ChangeNotifier
   final Set<int> claimedPointers = {};
 
   // Canvas settings
-  Tool tool = Tool.select;
+  Tool _tool = Tool.select;
+  Tool get tool => _tool;
+
+  /// Changing tool, by any route (keys, toolbar, the shapes palette). A size
+  /// dragged out with the numbering or shapes tool lasts while you keep using
+  /// that tool; switching tool hands taps back to the default size.
+  set tool(Tool t) {
+    if (t == _tool) return;
+    _tool = t;
+    numberTapSize = null;
+    shapeTapSize = null;
+  }
+
+  /// The size the last DRAGGED number was, which a plain click then reuses —
+  /// until the tool changes (see [tool]). Null means the default [numberSize].
+  double? numberTapSize;
+
+  /// The same for the shapes palette: a click stamps at the last dragged size.
+  double? shapeTapSize;
+
+  /// Record a shape's dragged size, for the clicks that follow.
+  void noteShapeDragSize(double side) =>
+      shapeTapSize = side.clamp(24.0, 400.0).toDouble();
+
+  /// The Arrow and Rectangle tools' line style: 'solid', 'dashed' or 'dotted'.
+  /// Picked beside the Rectangle button and kept until Slate closes; each
+  /// launch starts from [defaultLineStyle], which Settings sets.
+  String lineStyle = 'solid';
+  String defaultLineStyle = 'solid';
+
+  void setLineStyle(String style) {
+    lineStyle = lineStyleOf(style);
+    notifyListeners();
+  }
+
+  void setDefaultLineStyle(String style) {
+    defaultLineStyle = lineStyleOf(style);
+    lineStyle = defaultLineStyle;
+    _repo.setSetting('defaultLineStyle', defaultLineStyle);
+    notifyListeners();
+  }
   bool snapToGrid = true; // on by default; the grid only shows while dragging
 
   /// Held down mid-drag to invert [snapToGrid] for THIS drag only.
@@ -4604,6 +4647,7 @@ class AppState extends ChangeNotifier
 
   void setNumberSize(double v) {
     numberSize = v.clamp(20.0, 120.0);
+    numberTapSize = null; // an explicit size wins over the last drag
     _repo.setSetting('numberSize', numberSize);
     notifyListeners();
   }
@@ -4655,6 +4699,7 @@ class AppState extends ChangeNotifier
 
   void setShapeSize(double v) {
     shapeSize = v.clamp(24.0, 160.0);
+    shapeTapSize = null; // an explicit size wins over the last drag
     _repo.setSetting('shapeSize', shapeSize);
     notifyListeners();
   }
@@ -4684,8 +4729,14 @@ class AppState extends ChangeNotifier
 
   /// Drop the next number as a stamp centred on ([cx], [cy]) in page units,
   /// then step the counter.
+  ///
+  /// A [size] comes from a drag and becomes the size later clicks use, until
+  /// the tool changes ([numberTapSize]); without one, a click uses that size or
+  /// the default.
   void addNumberAt(double cx, double cy, {double? size}) {
-    final d = (size ?? numberSize).clamp(20.0, 400.0).toDouble();
+    final d =
+        (size ?? numberTapSize ?? numberSize).clamp(20.0, 400.0).toDouble();
+    if (size != null) numberTapSize = d;
     final b = Block(
       type: BlockType.number,
       x: cx - d / 2,
@@ -6965,6 +7016,8 @@ class AppState extends ChangeNotifier
     if (cb is bool) calloutBubbles = cb;
     final sal = _repo.getSetting('shapeAutoLabel');
     if (sal is bool) shapeAutoLabel = sal;
+    defaultLineStyle = lineStyleOf(_repo.getSetting('defaultLineStyle'));
+    lineStyle = defaultLineStyle;
     final ts = _repo.getSetting('textSize');
     if (ts is num) textSize = ts.toDouble().clamp(9.0, 96.0);
     final em = _repo.getSetting('eraserMode');
@@ -9519,6 +9572,84 @@ class AppState extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Build a course outline in the open project: a notebook per entry, with
+  /// its pages, in order — so the sections exist before the sessions do.
+  ///
+  /// A notebook whose name is already in the project gets the new pages added
+  /// to it, and a page it already has (same name) is not added twice, so
+  /// importing the same outline again changes nothing. Pages start with the
+  /// same Settings defaults as a page made with "Add page". Opens the first new
+  /// page. Returns how many notebooks and pages were made.
+  Future<({int notebooks, int pages})> importStructure(
+      List<OutlineNotebook> outline) async {
+    final nb = notebookId;
+    if (nb == null || notebookIsReadOnly(nb)) return (notebooks: 0, pages: 0);
+    // One clock reading, counted up: positions minted in the same millisecond
+    // would tie, and ties are what put pages in the wrong order.
+    var seq = nowMs();
+    String nextPosition() => 'a${(seq++).toString().padLeft(15, '0')}';
+    final sections = nodes.where((n) => n.kind == NodeKind.section).toList();
+    var madeNotebooks = 0, madePages = 0;
+    String? firstNewPage;
+    for (final o in outline) {
+      final title = o.title.trim();
+      if (title.isEmpty) continue;
+      var section = sections
+          .where((s) => s.title.trim().toLowerCase() == title.toLowerCase())
+          .firstOrNull;
+      if (section == null) {
+        section = _putNode(
+            nb,
+            TreeNode(
+                kind: NodeKind.section,
+                title: title,
+                color: _sectionColors[sections.length % _sectionColors.length],
+                position: nextPosition()));
+        sections.add(section);
+        madeNotebooks++;
+      }
+      final have = {
+        for (final p in pagesOf(section.id)) p.title.trim().toLowerCase()
+      };
+      for (final pageTitle in o.pages) {
+        final t = pageTitle.trim();
+        if (t.isEmpty || !have.add(t.toLowerCase())) continue;
+        final page = _putNode(
+            nb,
+            TreeNode(
+                kind: NodeKind.page,
+                parentId: section.id,
+                title: t,
+                position: nextPosition()));
+        importPage(nb, page.id, const [], _defaultPageProps());
+        firstNewPage ??= page.id;
+        madePages++;
+      }
+    }
+    reloadNodes();
+    if (firstNewPage != null) {
+      await selectPage(firstNewPage);
+    } else {
+      notifyListeners();
+    }
+    return (notebooks: madeNotebooks, pages: madePages);
+  }
+
+  /// A fresh page's props under the Settings defaults — what [addPage] gives a
+  /// new page, for pages made without opening each one.
+  PageProps _defaultPageProps() {
+    final p = PageProps()
+      ..background = defaultBackground
+      ..bgSpacing = defaultBgSpacing
+      ..paperKind = defaultPaper;
+    if (defaultPageSize != 'canvas') {
+      p
+        ..layout = 'paged'
+        ..paperSize = defaultPageSize;
+    }
+    return p;
+  }
+
   /// A new page beside the one you are on — never one of its children, and
   /// never above them.
   ///
@@ -9546,7 +9677,7 @@ class AppState extends ChangeNotifier
     final n = TreeNode(
       kind: NodeKind.page,
       parentId: sectionId,
-      title: 'Untitled page',
+      title: _nextPageTitle(siblings),
       // A sibling of what you are on: from a sub-page you get another
       // sub-page, at the same indent, under the same parent.
       level: current?.level ?? 0,
@@ -9590,6 +9721,22 @@ class AppState extends ChangeNotifier
     }
     pendingTitleEdit = n.id; // cursor lands in the title (OneNote behaviour)
     notifyListeners();
+  }
+
+  /// The title a new page in a notebook with [siblings] starts with: the
+  /// series continued from the most recently made page ("Day 1" → "Day 2" on a
+  /// later day, "Day 1 - Afternoon" the same day). See [suggestNextPageTitle].
+  String _nextPageTitle(List<TreeNode> siblings) {
+    TreeNode? latest;
+    for (final p in siblings) {
+      if (latest == null || p.createdAt >= latest.createdAt) latest = p;
+    }
+    return suggestNextPageTitle(
+      previousTitle: latest?.title,
+      previousCreatedAt: latest?.createdAt,
+      now: DateTime.now(),
+      taken: [for (final p in siblings) p.title],
+    );
   }
 
   /// A new page indented one level UNDER the one you are on.

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 
+import '../canvas/ink_painter.dart' show dashedInkPath;
 import '../export/markdown_export.dart';
 import '../export/open_export.dart';
 import '../export/pdf_export.dart';
@@ -13,6 +14,7 @@ import '../export/pdf_vector_export.dart';
 import '../export/print_page.dart';
 import '../export/repo_push.dart';
 import '../editor/list_editing.dart';
+import '../ink/dash.dart';
 import '../markdown/md_syntax.dart';
 import '../model/models.dart' show PaperSize, BlockType;
 import '../model/tags.dart';
@@ -1011,6 +1013,7 @@ class _CommandBarState extends State<CommandBar> {
           'Arrow  (A) — drag; the head lands where you let go'),
       toolButton(Tool.rectangle, Icons.crop_square,
           'Rectangle  (R) — drag one corner to the opposite one'),
+      _LineStyleButton(app: app),
       toolButton(Tool.number, Icons.looks_one_outlined,
           'Numbering  (N) — click to drop 1, 2, 3… in order'),
       toolButton(
@@ -2417,4 +2420,97 @@ void _applyTextSizeToEditing(AppState app) {
     blk.content['fontSize'] = app.textSize;
     app.updateBlock(blk);
   }
+}
+
+/// The small ▾ beside the Rectangle button: solid, dashed or dotted lines for
+/// the Rectangle and Arrow tools.
+///
+/// A pick lasts until Slate closes; each launch starts from the default chosen
+/// in Settings. Picking a style while another tool is up arms the Rectangle,
+/// since that is the button it sits beside.
+class _LineStyleButton extends StatelessWidget {
+  const _LineStyleButton({required this.app});
+  final AppState app;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<String>(
+      tooltip: 'Line style: ${lineStyleLabel(app.lineStyle)}',
+      initialValue: app.lineStyle,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 150),
+      position: PopupMenuPosition.under,
+      onSelected: (style) {
+        app.setLineStyle(style);
+        if (app.tool != Tool.arrow && app.tool != Tool.rectangle) {
+          app.setTool(Tool.rectangle);
+        }
+      },
+      itemBuilder: (context) => [
+        for (final style in lineStyles)
+          PopupMenuItem<String>(
+            value: style,
+            height: 36,
+            child: Row(children: [
+              SizedBox(
+                width: 40,
+                height: 12,
+                child: CustomPaint(
+                    painter: _LineStyleSample(style, scheme.onSurface)),
+              ),
+              const SizedBox(width: 12),
+              Text(lineStyleLabel(style), style: const TextStyle(fontSize: 12)),
+            ]),
+          ),
+      ],
+      child: SizedBox(
+        width: 16,
+        height: 32,
+        child: Icon(Icons.arrow_drop_down,
+            size: 18,
+            color: app.lineStyle == 'solid'
+                ? scheme.onSurfaceVariant
+                : scheme.primary),
+      ),
+    );
+  }
+}
+
+/// A short horizontal line in [style], for the line-style menu.
+class _LineStyleSample extends CustomPainter {
+  _LineStyleSample(this.style, this.color);
+  final String style;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const width = 2.0;
+    final y = size.height / 2;
+    final xs = [2.0, size.width - 2];
+    final ys = [y, y];
+    if (style == 'solid') {
+      canvas.drawLine(
+          Offset(xs.first, y),
+          Offset(xs.last, y),
+          Paint()
+            ..color = color
+            ..strokeWidth = width
+            ..strokeCap = StrokeCap.round);
+      return;
+    }
+    canvas.drawPath(
+        dashedInkPath(xs, ys, style, width),
+        style == 'dotted'
+            ? (Paint()..color = color)
+            : (Paint()
+              ..color = color
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = width
+              ..strokeCap = StrokeCap.round));
+  }
+
+  @override
+  bool shouldRepaint(covariant _LineStyleSample old) =>
+      old.style != style || old.color != color;
 }

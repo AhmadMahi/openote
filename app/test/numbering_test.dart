@@ -129,4 +129,45 @@ void main() {
     expect(b.w, 64);
     expect(b.h, 64);
   });
+
+  Block lastStamp() =>
+      app.blocks.lastWhere((b) => b.type == BlockType.number);
+
+  test('a click after a drag uses the dragged size, until the tool changes',
+      () {
+    if (!haveSqlite) return markTestSkipped('sqlite unavailable');
+    app.setTool(Tool.number);
+    app.addNumberAt(100, 100, size: 30); // dragged out small
+    app.addNumberAt(200, 100); // then clicked
+    expect(lastStamp().w, 30);
+    expect(lastStamp().h, 30, reason: 'and still square');
+
+    app.setTool(Tool.pen);
+    app.setTool(Tool.number);
+    app.addNumberAt(300, 100);
+    expect(lastStamp().w, app.numberSize,
+        reason: 'switching tool hands clicks back to the default size');
+    app.cancelPendingSave();
+  });
+
+  test('pressing N again (reset) is not a tool change: the size stays', () {
+    if (!haveSqlite) return markTestSkipped('sqlite unavailable');
+    app.setTool(Tool.number);
+    app.addNumberAt(0, 0, size: 70);
+    app.toggleNumberingReset();
+    app.setTool(Tool.number); // already numbering
+    app.addNumberAt(100, 0);
+    expect(lastStamp().w, 70);
+    app.cancelPendingSave();
+  });
+
+  test('setting the size by hand wins over the last drag', () {
+    if (!haveSqlite) return markTestSkipped('sqlite unavailable');
+    app.setTool(Tool.number);
+    app.addNumberAt(0, 0, size: 30);
+    app.setNumberSize(64);
+    app.addNumberAt(100, 0);
+    expect(lastStamp().w, 64);
+    app.cancelPendingSave();
+  });
 }
