@@ -16,6 +16,7 @@ import '../model/models.dart';
 import '../state/app_state.dart';
 import '../theme/onote_theme.dart';
 import '../ui/context_menus.dart';
+import '../ui/page_outline_panel.dart';
 import 'block_view.dart';
 import 'align_guides.dart';
 import 'canvas_controller.dart';
@@ -1323,6 +1324,36 @@ class _PageCanvasState extends State<PageCanvas>
   bool _scrollbarHover = false;
   bool _scrollbarDrag = false;
 
+  /// A small + on every page break in view, in the left margin, that adds a
+  /// blank page there (page outline, experimental). Screen space, so it stays
+  /// the same size at any zoom; only the breaks on screen get one.
+  List<Widget> _breakAdders(bool dark) {
+    final h = app.pageProps.paper.height;
+    if (h <= 0) return const [];
+    final top = widget.insets.top + 8;
+    final bottom = controller.viewport.height - widget.insets.bottom - 8;
+    final out = <Widget>[];
+    for (var i = 1; i < app.scrollableSheetCount; i++) {
+      final p =
+          controller.pageToScreen(Offset(AppState.sheetMargin / 2, i * h));
+      if (p.dy < top) continue;
+      if (p.dy > bottom) break;
+      if (p.dx < 12) continue;
+      out.add(Positioned(
+        left: p.dx - _SheetBreakAdd.size / 2,
+        top: p.dy - _SheetBreakAdd.size / 2,
+        child: _SheetBreakAdd(
+          key: ValueKey('break-add-$i'),
+          tooltip: 'Add a page after page $i',
+          dark: dark,
+          onPointerDown: (pointer) => app.claimedPointers.add(pointer),
+          onTap: () => app.insertSheet(i),
+        ),
+      ));
+    }
+    return out;
+  }
+
   /// Screen-space vertical scroll bar, present only when the page is taller
   /// than the viewport at the current zoom. Built inside the canvas's
   /// AnimatedBuilder, so it tracks every pan and zoom without its own state.
@@ -1854,6 +1885,20 @@ class _PageCanvasState extends State<PageCanvas>
                         ),
                       ),
                     ),
+                  // Experimental page outline: a + on each page break to add a
+                  // page there, and the contents panel beside the sheet rail.
+                  if (app.pageOutlineEnabled && app.pageProps.isPaged)
+                    ..._breakAdders(dark),
+                  if (app.pageOutlineEnabled && app.outlinePanelOpen)
+                    Positioned(
+                      top: widget.insets.top,
+                      right: app.pageProps.isPaged && app.sheetRailOpen
+                          ? _SheetRail.width
+                          : 0,
+                      bottom: widget.insets.bottom,
+                      child: RepaintBoundary(
+                          child: PageOutlinePanel(app: app, dark: dark)),
+                    ),
                   // The sheet rail: which page of a paged document you are on,
                   // and one click to any other. Only in page mode, because on a
                   // boundless canvas there are no pages to list.
@@ -2252,11 +2297,18 @@ class _PageCanvasState extends State<PageCanvas>
           // still gliding: the mark would land somewhere the user was not
           // pointing by the time it committed.
           controller.stopGlide();
+          // Counted for the page outline, which never moves the page while a
+          // pen or finger is on it.
+          app.notePointerDown(e.pointer);
           _trackPenCursor(e);
         },
         onPointerMove: _trackPenCursor,
         onPointerHover: _trackPenCursor,
-        onPointerUp: _trackPenCursor,
+        onPointerUp: (e) {
+          app.notePointerUp(e.pointer);
+          _trackPenCursor(e);
+        },
+        onPointerCancel: (e) => app.notePointerUp(e.pointer),
         child: MouseRegion(
           // The drawing tools hide the system cursor and draw their own
           // (see [_PenCursorPainter]). `precise` — the plus/crosshair — is a
@@ -2769,6 +2821,85 @@ class _PenCursorPainter extends CustomPainter {
       old.dark != dark;
 }
 
+/// The + on a page break: quiet until the pointer is on it.
+class _SheetBreakAdd extends StatefulWidget {
+  const _SheetBreakAdd({
+    super.key,
+    required this.tooltip,
+    required this.dark,
+    required this.onPointerDown,
+    required this.onTap,
+  });
+
+  static const double size = 22;
+
+  final String tooltip;
+  final bool dark;
+  final ValueChanged<int> onPointerDown;
+  final VoidCallback onTap;
+
+  @override
+  State<_SheetBreakAdd> createState() => _SheetBreakAddState();
+}
+
+class _SheetBreakAddState extends State<_SheetBreakAdd> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final dark = widget.dark;
+    return Listener(
+      // The tap is the button's: no stroke or marquee starts under it.
+      onPointerDown: (e) => widget.onPointerDown(e.pointer),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: Tooltip(
+          message: widget.tooltip,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: AnimatedOpacity(
+              opacity: _hover ? 1 : .6,
+              duration: const Duration(milliseconds: 120),
+              child: Container(
+                width: _SheetBreakAdd.size,
+                height: _SheetBreakAdd.size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: dark ? OnoteColors.night0 : OnoteColors.paper0,
+                  border: Border.all(
+                      color: _hover
+                          ? primary
+                          : (dark
+                              ? OnoteColors.night300
+                              : OnoteColors.paper300)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: dark ? .3 : .08),
+                      blurRadius: 3,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+                child: Icon(Icons.add,
+                    size: 14,
+                    color: _hover
+                        ? primary
+                        : (dark
+                            ? OnoteColors.moon300
+                            : OnoteColors.graphite400)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The sheet rail down the right-hand edge of a paged page.
 ///
 /// A paged document can run to many sheets. This shows each as a small LIVE
@@ -2781,6 +2912,8 @@ class _SheetRail extends StatelessWidget {
 
   final AppState app;
   final bool dark;
+
+  static const double width = 132;
 
   Future<void> _sheetMenu(BuildContext context, int i, Offset at) async {
     final canDelete = i < app.sheetCount + app.pageProps.addedSheets;
@@ -2856,7 +2989,7 @@ class _SheetRail extends StatelessWidget {
     // are scroll room, not pages.
     final deletableUpTo = app.sheetCount + app.pageProps.addedSheets;
     return Container(
-      width: 132,
+      width: width,
       decoration: BoxDecoration(
         color: (dark ? OnoteColors.night0 : OnoteColors.paper0)
             .withValues(alpha: .92),

@@ -136,6 +136,21 @@ class CanvasControls extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   onPressed: app.toggleSheetRail,
                 ),
+              // Experimental: the page's sections, and laying a page out from
+              // an outline. Shown on open canvas too, since importing an
+              // outline is what turns a page into pages.
+              if (app.pageOutlineEnabled)
+                IconButton(
+                  icon: const Icon(Icons.toc, size: OnoteIcon.sm),
+                  tooltip: app.outlinePanelOpen
+                      ? 'Hide the contents'
+                      : 'Contents: jump to a section, or lay this page out '
+                          'from an outline',
+                  isSelected: app.outlinePanelOpen,
+                  color: app.outlinePanelOpen ? scheme.primary : null,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: app.toggleOutlinePanel,
+                ),
             ]);
           },
         ),

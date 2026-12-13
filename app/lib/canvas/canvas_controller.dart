@@ -349,6 +349,19 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The page-space y at the top of the visible area, below the top inset.
+  double get topPageY => scale == 0 ? 0 : (_insets.top - offset.dy) / scale;
+
+  /// Content moved up by [dy] page units above or across the view (blank
+  /// sheets removed from a page); move the view with it, so what is on screen
+  /// stays exactly where it was.
+  void shiftViewUp(double dy) {
+    if (dy == 0) return;
+    offset = Offset(offset.dx, offset.dy + dy * scale);
+    clampToPage();
+    notifyListeners();
+  }
+
   /// Center a page-space point in the viewport (find, navigation).
   void centerOn(Offset pagePoint) {
     offset = Offset(viewport.width / 2, _insets.top + _visibleHeight / 2) -

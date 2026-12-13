@@ -178,6 +178,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     (Icons.description_outlined, 'Default page settings'),
     (Icons.hub_outlined, 'Connections'),
     (Icons.keyboard_outlined, 'Keyboard'),
+    (Icons.science_outlined, 'Experimental'),
     (Icons.info_outline, 'About'),
   ];
 
@@ -187,6 +188,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         2 => _defaultPage(context),
         3 => _connections(context),
         4 => _keyboard(context),
+        5 => _experimental(context),
         _ => _about(context),
       };
 
@@ -658,6 +660,27 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             'Keyboard shortcuts',
             'Everything has a key — the full list.  (Ctrl+/)',
             () => showShortcutOverlay(context)),
+      ];
+
+  /// Features still being shaped, each off until switched on here.
+  List<Widget> _experimental(BuildContext context) => [
+        _section('Experimental'),
+        const Text(
+            'Features still being shaped. They may change before they '
+            'settle.',
+            style: TextStyle(
+                fontSize: 11.5, height: 1.35, color: OnoteColors.graphite400)),
+        _row('Page outline',
+            _toggle(app.pageOutlineEnabled, app.setPageOutlineEnabled)),
+        const Text(
+            'Adds a Contents button beside the page list. Paste an outline '
+            'from any AI and the page is laid out as numbered sections and '
+            'subsections, with the pages planned for each. Click a section to '
+            'jump to it, add a page with the + on any page break, and blank '
+            'pages a section did not need are removed once the next section '
+            'has about a page of writing.',
+            style: TextStyle(
+                fontSize: 11.5, height: 1.35, color: OnoteColors.graphite400)),
       ];
 
   List<Widget> _about(BuildContext context) => [

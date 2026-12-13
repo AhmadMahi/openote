@@ -53,6 +53,7 @@ import '../theme/onote_theme.dart';
 import '../theme/tokens.dart';
 import 'page_protection.dart';
 import '../model/course_structure.dart';
+import '../model/page_outline.dart';
 import '../model/page_titles.dart';
 import '../model/tags.dart';
 import '../spell/spell_checker.dart';
@@ -7016,6 +7017,8 @@ class AppState extends ChangeNotifier
     if (cb is bool) calloutBubbles = cb;
     final sal = _repo.getSetting('shapeAutoLabel');
     if (sal is bool) shapeAutoLabel = sal;
+    final po = _repo.getSetting('pageOutline');
+    if (po is bool) pageOutlineEnabled = po;
     defaultLineStyle = lineStyleOf(_repo.getSetting('defaultLineStyle'));
     lineStyle = defaultLineStyle;
     final ts = _repo.getSetting('textSize');
@@ -7776,6 +7779,10 @@ class AppState extends ChangeNotifier
       // dirty only when something actually moved, so merely opening pages
       // does not rewrite the notebook.
       if (repairTitleBandOverlap() > 0) markDirty();
+      // What the outline already holds is the starting point: only writing
+      // done from here on can tidy its pages.
+      _outlineTrimTimer?.cancel();
+      if (pageOutlineEnabled) _primeOutlineProgress();
       // Keep the navigator's focused section in sync with the open page, and
       // remember it as the section's place so activateSection can come back
       // here. Selecting a page also leaves Home — the pane shows the
@@ -9380,6 +9387,387 @@ class AppState extends ChangeNotifier
     notifyListeners();
   }
 
+  // ── Page outline (experimental) ────────────────────────────────────────
+  //
+  // A lesson laid out down one paged page: numbered section and subsection
+  // headings with pages planned for each, a contents panel to jump between
+  // them, a + on every page break, and the blank pages a finished section did
+  // not need removed once the next section is under way. The headings are
+  // ordinary text boxes marked `outline: 1|2`, so everything that already
+  // moves content (insert, move, delete a sheet; undo) moves them too.
+
+  /// Off by default while it is experimental. Settings > Experimental.
+  bool pageOutlineEnabled = false;
+
+  void setPageOutlineEnabled(bool v) {
+    pageOutlineEnabled = v;
+    _repo.setSetting('pageOutline', v);
+    _outlineTrimTimer?.cancel();
+    if (v) {
+      _primeOutlineProgress();
+    } else {
+      outlinePanelOpen = false;
+    }
+    notifyListeners();
+  }
+
+  /// Whether the contents panel is showing. Session-scoped, like the sheet
+  /// rail beside it.
+  bool outlinePanelOpen = false;
+  void toggleOutlinePanel() {
+    outlinePanelOpen = !outlinePanelOpen;
+    notifyListeners();
+  }
+
+  /// How much of a page the next section must hold before the blank pages of
+  /// the section before it are removed: "about a page", not a stray mark.
+  static const double outlineTrimAt = 0.6;
+
+  /// 1 for a section heading, 2 for a subsection heading, null for anything
+  /// else.
+  static int? outlineLevelOf(Block b) {
+    if (b.type != BlockType.text) return null;
+    final v = b.content['outline'];
+    if (v is! num) return null;
+    return v.toInt().clamp(1, 2);
+  }
+
+  static bool _isBlankText(Block b) =>
+      b.type == BlockType.text &&
+      ((b.content['text'] as String?) ?? '').trim().isEmpty;
+
+  /// The open page's outline headings, top to bottom.
+  List<({String id, int level, String title, double y, int sheet})>
+      pageOutline() {
+    final h = pageProps.isPaged ? pageProps.paper.height : 0.0;
+    final out = [
+      for (final b in blocks)
+        if (outlineLevelOf(b) case final level?)
+          (
+            id: b.id,
+            level: level,
+            title: outlineTitleOf(b.content['text'] as String? ?? ''),
+            y: b.y,
+            sheet: h > 0 ? (b.y / h).floor() : 0,
+          ),
+    ]..sort((a, b) => a.y.compareTo(b.y));
+    return out;
+  }
+
+  /// Scroll to an outline heading: to the top of its sheet when the heading
+  /// opens the sheet, so the page edge is in view, or just above it.
+  void goToOutlineHeading(String id) {
+    final b = blocks.where((x) => x.id == id).firstOrNull;
+    if (b == null) return;
+    var y = math.max(0.0, b.y - 32);
+    if (pageProps.isPaged) {
+      final h = pageProps.paper.height;
+      final sheetTop = (b.y / h).floor() * h;
+      if (b.y - sheetTop < 160) y = sheetTop;
+    }
+    canvas.scrollToPageY(y);
+    notifyListeners();
+  }
+
+  /// Lay [sections] out down the open page as numbered headings, with the
+  /// pages planned for each. Undoable in one step.
+  ///
+  /// A page on open canvas becomes paged first (the default paper, or A4).
+  /// Empty text boxes are dropped, since one sits exactly where the first
+  /// heading goes. On a page with writing already on it the outline starts on
+  /// the sheet after it, and its numbering carries on from any sections
+  /// already there.
+  ({int sections, int subsections, int sheets}) importPageOutline(
+      List<PageOutlineSection> sections) {
+    if (pageId == null || sections.isEmpty) {
+      return (sections: 0, subsections: 0, sheets: 0);
+    }
+    select(null);
+    pushUndo();
+    final wasPaged = pageProps.isPaged;
+    if (!wasPaged) {
+      pageProps.layout = 'paged';
+      if (PaperSize.all.any((p) => p.name == defaultPageSize)) {
+        pageProps.paperSize = defaultPageSize;
+      }
+      for (final b in blocks) {
+        clampBlockToPage(b);
+      }
+    }
+    blocks.removeWhere(_isBlankText);
+    final h = pageProps.paper.height;
+    final start = blocks.isEmpty ? 0 : sheetCount;
+    final plan = planPageOutline(
+      sections,
+      startSheet: start,
+      sheetHeight: h,
+      firstTop: contentTop,
+      numberFrom: blocks.where((b) => outlineLevelOf(b) == 1).length + 1,
+    );
+    final area = sheetTextArea();
+    var z = blocks.isEmpty ? 0 : blocks.map((e) => e.z).reduce(math.max) + 1;
+    for (final p in plan.headings) {
+      blocks.add(Block(
+        type: BlockType.text,
+        x: area.left,
+        y: p.y,
+        w: area.width,
+        z: z++,
+        content: {'text': p.text, 'autoWidth': false, 'outline': p.level},
+      ));
+    }
+    // The last section's planned pages exist even before they are written on.
+    pageProps.addedSheets = math.max(0, start + plan.sheets - sheetCount);
+    docRevision++;
+    markDirty();
+    _primeOutlineProgress();
+    if (!wasPaged) fitPageToWidth();
+    goToSheet(start);
+    final made = plan.headings.where((p) => p.level == 1).length;
+    return (
+      sections: made,
+      subsections: plan.headings.length - made,
+      sheets: plan.sheets,
+    );
+  }
+
+  Timer? _outlineTrimTimer;
+  String? _outlineTrimPage;
+
+  /// Set by undo and redo, cleared by the next edit: pages an undo brought
+  /// back stay back until you write again.
+  bool _outlineTrimHeld = false;
+
+  /// How far the writing reached in each segment at the last look, keyed by
+  /// the id of the heading that opens it. Only GROWTH in a segment removes the
+  /// blank pages before it: adding a page with + or writing in the earlier
+  /// section never does.
+  final Map<String, double> _outlineProgress = {};
+
+  /// Segments whose earlier neighbour was already trimmed this session, so a
+  /// page added back with + afterwards is left alone.
+  final Set<String> _outlineTrimmed = {};
+  String? _outlineProgressPage;
+
+  /// Pointers down on the canvas right now, kept by the canvas. Nothing moves
+  /// the page while a pen or finger is on it.
+  final Set<int> canvasPointers = {};
+  int _canvasPointersSince = 0;
+
+  void notePointerDown(int pointer) {
+    if (canvasPointers.isEmpty) _canvasPointersSince = nowMs();
+    canvasPointers.add(pointer);
+  }
+
+  void notePointerUp(int pointer) => canvasPointers.remove(pointer);
+
+  void _scheduleOutlineTrim(
+      [Duration delay = const Duration(milliseconds: 1200)]) {
+    if (!pageOutlineEnabled || _disposed) return;
+    if (pageId == null || !pageProps.isPaged) return;
+    _outlineTrimTimer?.cancel();
+    _outlineTrimPage = pageId;
+    _outlineTrimTimer = Timer(delay, _runOutlineTrim);
+  }
+
+  void _runOutlineTrim() {
+    _outlineTrimTimer = null;
+    if (_disposed || pageId != _outlineTrimPage) return;
+    // A pointer whose up was never delivered must not block this for good.
+    if (canvasPointers.isNotEmpty && nowMs() - _canvasPointersSince > 60000) {
+      canvasPointers.clear();
+    }
+    if (canvasPointers.isNotEmpty || draggingBlock) {
+      _scheduleOutlineTrim(const Duration(milliseconds: 600));
+      return;
+    }
+    // Moving the box being typed in would rebuild it under the caret.
+    if (editingBlockId != null) {
+      _scheduleOutlineTrim(const Duration(seconds: 3));
+      return;
+    }
+    trimOutlineSheets();
+  }
+
+  /// Measure the page's outline segments, or null when there is nothing to
+  /// measure (fewer than two segments).
+  ({List<OutlineSegment> segs, List<String> keys})? _measureOutline() {
+    if (!pageProps.isPaged) return null;
+    final h = pageProps.paper.height;
+    if (h <= 0) return null;
+    final starts = <int>[], keys = <String>[];
+    for (final e in pageOutline()) {
+      if (starts.isNotEmpty && e.sheet == starts.last) continue;
+      starts.add(e.sheet);
+      keys.add(e.id);
+    }
+    if (starts.length < 2) return null;
+    final items = <OutlineItem>[];
+    for (final b in blocks) {
+      if (b.type == BlockType.ink) {
+        _inkOutlineItems(b, h, items);
+        continue;
+      }
+      final heading = outlineLevelOf(b) != null;
+      if (!heading && _isBlankText(b)) continue;
+      final bh = b.h ?? renderSizes[b.id]?.height ?? estimatedHeight(b);
+      items.add((top: b.y, bottom: b.y + bh, user: !heading));
+    }
+    final segs = outlineSegments(
+      starts: starts,
+      lastSheet: sheetCount + pageProps.addedSheets - 1,
+      items: items,
+      sheetHeight: h,
+    );
+    return (segs: segs, keys: keys);
+  }
+
+  /// An ink block as outline items. A block inside one sheet speaks for all
+  /// its strokes, since its box is their bounds; one that spans a page break
+  /// is read stroke by stroke, so a blank sheet between two strokes of the
+  /// same block is still seen as blank.
+  void _inkOutlineItems(Block b, double h, List<OutlineItem> out) {
+    final strokes = b.content['strokes'];
+    if (strokes is! List || strokes.isEmpty) return;
+    final bh = b.h;
+    final top = b.y, bottom = b.y + (bh ?? 0);
+    if (bh != null && (top / h).floor() == (bottom / h).floor()) {
+      out.add((top: top, bottom: bottom, user: true));
+      return;
+    }
+    for (final raw in strokes) {
+      if (raw is! Map) continue;
+      final ys = raw['y'];
+      if (ys is! List || ys.isEmpty) continue;
+      var lo = double.infinity, hi = double.negativeInfinity;
+      for (final v in ys) {
+        final y = (v as num).toDouble();
+        if (y < lo) lo = y;
+        if (y > hi) hi = y;
+      }
+      out.add((top: lo, bottom: hi, user: true));
+    }
+  }
+
+  void _resetOutlineMemoryIfMoved() {
+    if (_outlineProgressPage == pageId) return;
+    _outlineProgress.clear();
+    _outlineTrimmed.clear();
+    _outlineProgressPage = pageId;
+  }
+
+  /// Take the current state of the page as the starting point, so only
+  /// writing done from now on counts as growth.
+  void _primeOutlineProgress() {
+    _resetOutlineMemoryIfMoved();
+    final m = _measureOutline();
+    if (m == null) return;
+    for (var j = 0; j < m.segs.length; j++) {
+      _outlineProgress[m.keys[j]] = m.segs[j].progress;
+    }
+  }
+
+  /// Remove the blank pages at the end of each finished section whose next
+  /// section has just grown to about a page of writing. Returns how many
+  /// sheets went.
+  ///
+  /// A section's pages go only when it was used (something written in it),
+  /// the next section grew since the last look and now holds at least
+  /// [outlineTrimAt] of a page, and the pages hold nothing at all. The view
+  /// moves with the content, so nothing on screen jumps. Not an undo step of
+  /// its own: Ctrl+Z takes back the edit that set it off and the pages with it.
+  int trimOutlineSheets() {
+    if (!pageOutlineEnabled || pageId == null) return 0;
+    _resetOutlineMemoryIfMoved();
+    final m = _measureOutline();
+    if (m == null) return 0;
+    final h = pageProps.paper.height;
+    final del = <int>{};
+    for (var j = 0; j + 1 < m.segs.length; j++) {
+      final next = m.segs[j + 1], key = m.keys[j + 1];
+      final before = _outlineProgress[key];
+      final grew = before != null && next.progress > before + 1;
+      if (_outlineTrimHeld ||
+          !grew ||
+          next.progress < outlineTrimAt * h ||
+          !m.segs[j].used ||
+          _outlineTrimmed.contains(key)) {
+        continue;
+      }
+      _outlineTrimmed.add(key);
+      del.addAll(m.segs[j].emptyTail);
+    }
+    for (var j = 0; j < m.segs.length; j++) {
+      _outlineProgress[m.keys[j]] = m.segs[j].progress;
+    }
+    if (del.isEmpty) return 0;
+    _removeBlankSheets(del.toList()..sort());
+    return del.length;
+  }
+
+  /// Remove sheets [del] (ascending) that hold nothing, pulling everything
+  /// below each up by a sheet. Belonging is by the TOP of a thing, as in
+  /// [deleteSheet].
+  void _removeBlankSheets(List<int> del) {
+    final h = pageProps.paper.height;
+    final y0 = canvas.topPageY;
+    var viewShift = 0.0;
+    for (final s in del) {
+      viewShift += (y0 - s * h).clamp(0.0, h);
+    }
+    int removedAbove(double top) {
+      final s = (top / h).floor();
+      var k = 0;
+      for (final d in del) {
+        if (d >= s) break;
+        k++;
+      }
+      return k;
+    }
+
+    final gone = del.toSet();
+    // An empty text box left on a removed sheet goes with it.
+    blocks.removeWhere((b) =>
+        outlineLevelOf(b) == null &&
+        _isBlankText(b) &&
+        gone.contains((b.y / h).floor()));
+    final now = nowMs();
+    for (final b in blocks) {
+      if (b.type == BlockType.ink) {
+        final strokes = b.content['strokes'];
+        if (strokes is! List) continue;
+        var touched = false;
+        for (final raw in strokes) {
+          if (raw is! Map) continue;
+          final ys = raw['y'];
+          if (ys is! List || ys.isEmpty) continue;
+          var top = double.infinity;
+          for (final v in ys) {
+            top = math.min(top, (v as num).toDouble());
+          }
+          final k = removedAbove(top);
+          if (k == 0) continue;
+          for (var i = 0; i < ys.length; i++) {
+            ys[i] = (ys[i] as num).toDouble() - k * h;
+          }
+          touched = true;
+        }
+        if (touched) {
+          b.updatedAt = math.max(now, b.updatedAt + 1);
+          _refitInkBoundsOf(b);
+        }
+        continue;
+      }
+      final k = removedAbove(b.y);
+      if (k == 0) continue;
+      b.y -= k * h;
+      b.updatedAt = math.max(now, b.updatedAt + 1);
+    }
+    canvas.shiftViewUp(viewShift);
+    docRevision++;
+    markDirty();
+  }
+
   /// The one big box a paged page writes into, created if it is not there.
   ///
   /// Recognised by geometry rather than by a flag: it is the full-width text
@@ -10184,6 +10572,7 @@ class AppState extends ChangeNotifier
   }
 
   void pushUndo() {
+    _outlineTrimHeld = false;
     _undo.add(_snapshot());
     if (_undo.length > 100) _undo.removeAt(0);
     _redo.clear();
@@ -10191,12 +10580,14 @@ class AppState extends ChangeNotifier
 
   void undo() {
     if (_undo.isEmpty) return;
+    _outlineTrimHeld = true;
     _redo.add(_snapshot());
     _restore(_undo.removeLast());
   }
 
   void redo() {
     if (_redo.isEmpty) return;
+    _outlineTrimHeld = true;
     _undo.add(_snapshot());
     _restore(_redo.removeLast());
   }
@@ -11050,6 +11441,9 @@ class AppState extends ChangeNotifier
     // Central backup, if on: a debounced mirror of the open notebook, so the
     // one repo stays current without a push per keystroke.
     central.scheduleSync();
+    // A page laid out as an outline: look for blank pages to tidy once the
+    // writing pauses.
+    _scheduleOutlineTrim();
     notifyListeners();
   }
 
@@ -11316,6 +11710,7 @@ class AppState extends ChangeNotifier
     // would otherwise end with one still pending.
     _housekeepingTimer?.cancel();
     _housekeepingNoteClear?.cancel();
+    _outlineTrimTimer?.cancel();
     // And navigating (selectPage → _persistSession) arms the repository's
     // debounced workspace write, which is the same shape of pending timer.
     _repo.cancelPendingWorkspaceWrite();
