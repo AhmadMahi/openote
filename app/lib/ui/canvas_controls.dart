@@ -141,7 +141,8 @@ class CanvasControls extends StatelessWidget {
               // outline is what turns a page into pages.
               if (app.pageOutlineEnabled)
                 IconButton(
-                  icon: const Icon(Icons.toc, size: OnoteIcon.sm),
+                  icon: const Icon(Icons.format_list_numbered,
+                      size: OnoteIcon.sm),
                   tooltip: app.outlinePanelOpen
                       ? 'Hide the contents'
                       : 'Contents: jump to a section, or lay this page out '

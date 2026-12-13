@@ -237,7 +237,7 @@ Let me know if you want any changes to the page counts.
       expect(made.sections, 2);
       expect(made.subsections, 5);
       expect(made.sheets, 5);
-      final entries = app.pageOutline();
+      final entries = app.outlineHeadings();
       expect([for (final e in entries) e.title].first, '1. What RAG is');
       expect([for (final e in entries) e.level], [1, 2, 2, 1, 2, 2, 2]);
       expect(entries[3].sheet, 2);
@@ -456,12 +456,12 @@ Let me know if you want any changes to the page counts.
       await t.pump();
       final add = find.byTooltip('Add a page after page 1');
       expect(add, findsOneWidget);
-      final before = app.pageOutline()[2].y;
+      final before = app.outlineHeadings()[2].y;
       final g =
           await t.startGesture(t.getCenter(add), kind: PointerDeviceKind.mouse);
       await g.up();
       await t.pump();
-      expect(app.pageOutline()[2].y, closeTo(before + h, 0.01),
+      expect(app.outlineHeadings()[2].y, closeTo(before + h, 0.01),
           reason: 'everything from page 2 moved down a page');
       expect(app.blocks.where((b) => b.type == BlockType.ink), isEmpty,
           reason: 'the pen did not draw under the button');

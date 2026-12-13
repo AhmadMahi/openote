@@ -1,6 +1,6 @@
 /// The contents of one paged page, down the right-hand edge, and the dialog
 /// that lays a page out from an outline. Experimental: shown only when
-/// Settings > Experimental > Page outline is on. See `model/page_outline.dart`.
+/// Settings > Experimental > Page sections is on. See `model/page_outline.dart`.
 library;
 
 import 'package:flutter/material.dart';
@@ -175,7 +175,7 @@ class PageOutlinePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final entries = app.pageOutline();
+    final entries = app.outlineHeadings();
     // You are "in" the last heading at or above a line a little below the top
     // of the view, so a heading just scrolled under the edge still counts.
     final at = app.canvas.topPageY + 120;

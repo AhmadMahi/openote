@@ -9438,7 +9438,7 @@ class AppState extends ChangeNotifier
 
   /// The open page's outline headings, top to bottom.
   List<({String id, int level, String title, double y, int sheet})>
-      pageOutline() {
+      outlineHeadings() {
     final h = pageProps.isPaged ? pageProps.paper.height : 0.0;
     final out = [
       for (final b in blocks)
@@ -9596,7 +9596,7 @@ class AppState extends ChangeNotifier
     final h = pageProps.paper.height;
     if (h <= 0) return null;
     final starts = <int>[], keys = <String>[];
-    for (final e in pageOutline()) {
+    for (final e in outlineHeadings()) {
       if (starts.isNotEmpty && e.sheet == starts.last) continue;
       starts.add(e.sheet);
       keys.add(e.id);

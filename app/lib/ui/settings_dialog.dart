@@ -670,7 +670,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             'settle.',
             style: TextStyle(
                 fontSize: 11.5, height: 1.35, color: OnoteColors.graphite400)),
-        _row('Page outline',
+        _row('Page sections',
             _toggle(app.pageOutlineEnabled, app.setPageOutlineEnabled)),
         const Text(
             'Adds a Contents button beside the page list. Paste an outline '
